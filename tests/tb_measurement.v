@@ -15,6 +15,8 @@ module tb_measurement;
     wire [2:0] reply_code;
     wire live_valid;
     wire [15:0] live_revision;
+    wire override_coefficients = 0;
+    wire [`CAL_BITS-1:0] override_data = 0;
     reg clear = 0;
     reg pair_valid = 0;
     wire pair_ready;
@@ -28,6 +30,7 @@ module tb_measurement;
     wire [15:0] scaled_a;
     wire [15:0] scaled_b;
     wire [1:0] scaled_fault;
+    wire [`CAL_BITS-1:0] live_coefficients_out;
 
     integer stimulus;
     integer hold_cycles;

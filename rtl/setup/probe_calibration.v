@@ -13,6 +13,10 @@ module probe_calibration (
     output reg [2:0] reply_code,
     output reg live_valid,
     output reg [15:0] live_revision,
+    // A promoted pre-clamp piece measures against the calibration pinned at
+    // its own admission even if a newer revision was applied meanwhile.
+    input wire override_coefficients,
+    input wire [`CAL_BITS-1:0] override_data,
     input wire clear,
     input wire pair_valid,
     output wire pair_ready,
@@ -25,7 +29,8 @@ module probe_calibration (
     output reg [15:0] scaled_sequence,
     output reg [15:0] scaled_a,
     output reg [15:0] scaled_b,
-    output reg [1:0] scaled_fault
+    output reg [1:0] scaled_fault,
+    output wire [`CAL_BITS-1:0] live_coefficients_out
 );
     reg draft_open;
     reg [15:0] draft_revision;
@@ -33,6 +38,9 @@ module probe_calibration (
     reg [`CAL_BITS-1:0] live_coefficients;
     reg [2:0] decision;
 
+    assign live_coefficients_out = live_coefficients;
+
+    reg [`CAL_BITS-1:0] active_coefficients;
     wire [16:0] converted_a;
     wire [16:0] converted_b;
 
@@ -58,10 +66,13 @@ module probe_calibration (
     endfunction
 
     assign pair_ready = reset_n && !clear && (!scaled_valid || scaled_ready);
-    assign converted_a = convert(pair_raw_a, live_coefficients[`CAL_ZERO_A],
-                                 live_coefficients[`CAL_GAIN_A]);
-    assign converted_b = convert(pair_raw_b, live_coefficients[`CAL_ZERO_B],
-                                 live_coefficients[`CAL_GAIN_B]);
+    always @* begin
+        active_coefficients = override_coefficients ? override_data : live_coefficients;
+    end
+    assign converted_a = convert(pair_raw_a, active_coefficients[`CAL_ZERO_A],
+                                 active_coefficients[`CAL_GAIN_A]);
+    assign converted_b = convert(pair_raw_b, active_coefficients[`CAL_ZERO_B],
+                                 active_coefficients[`CAL_GAIN_B]);
 
     always @* begin
         decision = `CFG_OK;

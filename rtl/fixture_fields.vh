@@ -38,6 +38,7 @@
 `define REJECT_VERSION     3'd3
 `define REJECT_JOB         3'd4
 `define REJECT_GUARD       3'd5
+`define REJECT_FIELD       3'd7
 
 `define RESULT_PASS     4'd0
 `define RESULT_DEADLINE 4'd1
@@ -47,6 +48,15 @@
 `define RESULT_SKEW     4'd5
 `define RESULT_PROBE    4'd6
 `define RESULT_ABORT    4'd7
+`define RESULT_CANCEL   4'd8
+`define RESULT_TIMEOUT  4'd9
+
+`define STAGE_IDLE      3'd0
+`define STAGE_QUEUED    3'd1
+`define STAGE_COMMITTED 3'd2
+`define STAGE_HANDOVER  3'd3
+`define STAGE_TAKEN     3'd4
+`define STAGE_TERMINAL  3'd5
 
 `define REPORT_JOB           31:0
 `define REPORT_RECIPE       47:32

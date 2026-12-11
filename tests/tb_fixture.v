@@ -31,6 +31,19 @@ module tb_fixture;
     wire [2:0] rejection_code;
     wire busy;
 
+    // Legacy single-station traffic never uses the pre-clamp slot.
+    reg stage_valid = 0;
+    wire stage_ready;
+    reg [31:0] stage_job = 0;
+    reg [15:0] stage_recipe_revision = 0;
+    reg [15:0] stage_cal_revision = 0;
+    reg [2:0] stage_clamp = 0;
+    reg [15:0] stage_deadline = 0;
+    wire stage_rejected;
+    wire [2:0] stage_reject_code;
+    reg cancel_valid = 0;
+    wire cancel_ready;
+
     reg guard_closed = 1;
     reg abort_request = 0;
     reg automatic_feedback = 1;
@@ -41,6 +54,7 @@ module tb_fixture;
     wire [2:0] feedback_mode = automatic_feedback ? model_position : override_mode;
     wire drive_enable;
     wire [2:0] drive_mode;
+    wire measure_drive_enable;
     wire sample_gate;
     wire [1:0] current_step;
 
@@ -75,6 +89,21 @@ module tb_fixture;
     reg trace_reply_ready = 0;
     wire [1:0] trace_reply_status;
     wire [79:0] trace_reply_data;
+
+    wire [2:0] slot_state;
+    wire [31:0] slot_job;
+    wire grant_valid;
+    wire [31:0] grant_job;
+    wire pre_drive_enable;
+    wire [2:0] pre_drive_mode;
+    wire handoff_drive_enable;
+    wire [2:0] handoff_drive_mode;
+    wire pre_feedback_valid = 1'b0;
+    wire [2:0] pre_feedback_mode = 3'd0;
+    reg term_read = 0;
+    wire term_pending;
+    wire [31:0] term_job;
+    wire [3:0] term_reason;
 
     reg [`REPORT_BITS-1:0] record;
     reg [`REPORT_BITS-1:0] held_record;

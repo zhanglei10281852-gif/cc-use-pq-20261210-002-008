@@ -19,6 +19,13 @@ module run_control (
     input wire abort_request,
     input wire fixture_settled,
     input wire feedback_lost,
+    // Promotion of a piece already admitted and pinned by the pre-clamp slot.
+    input wire launch_pulse,
+    input wire slot_busy,
+    input wire [31:0] launch_job,
+    input wire [15:0] launch_recipe,
+    input wire [15:0] launch_calibration,
+    input wire [2:0] launch_step_count,
     input wire [15:0] step_deadline,
     input wire bad_sequence,
     input wire skew_expired,
@@ -28,6 +35,7 @@ module run_control (
     input wire evidence_ready,
     output wire config_locked,
     output wire busy,
+    output wire run_idle,
     output wire new_run,
     output reg reject_valid,
     output reg [2:0] reject_code,
@@ -59,16 +67,22 @@ module run_control (
     reg [3:0] active_status;
     reg end_step;
     wire start_fire;
+    wire run_start;
     wire last_step;
     wire stop_requested;
     wire [3:0] stop_status;
     wire at_deadline;
 
     assign busy = state != IDLE;
-    assign start_ready = reset_n && !busy && (admission != `REJECT_OK || room_for_run);
+    assign run_idle = state == IDLE;
+    // Legacy single-station orders are only admitted while no pre-clamp piece
+    // exists, so the two admission paths can never collide.
+    assign start_ready = reset_n && !busy && !launch_pulse && !slot_busy &&
+                         (admission != `REJECT_OK || room_for_run);
     assign start_fire = start_valid && start_ready;
     assign new_run = start_fire && admission == `REJECT_OK;
-    assign config_locked = busy || new_run;
+    assign run_start = new_run || launch_pulse;
+    assign config_locked = busy || run_start;
 
     assign step_clear = state == LOAD;
     assign drive_scheduled = state == ACTIVE;
@@ -147,7 +161,17 @@ module run_control (
         end else begin
             case (state)
                 IDLE: begin
-                    if (new_run) begin
+                    if (launch_pulse) begin
+                        // A promoted pre-clamp piece runs with the revisions
+                        // and recipe snapshot pinned at its own admission.
+                        job <= launch_job;
+                        job_recipe_revision <= launch_recipe;
+                        job_calibration_revision <= launch_calibration;
+                        job_step_count <= launch_step_count;
+                        step_index <= 2'd0;
+                        summary_status <= `RESULT_PASS;
+                        state <= LOAD;
+                    end else if (new_run) begin
                         job <= start_job;
                         job_recipe_revision <= recipe_revision;
                         job_calibration_revision <= calibration_revision;

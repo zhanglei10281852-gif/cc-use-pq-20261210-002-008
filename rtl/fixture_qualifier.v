@@ -30,12 +30,30 @@ module fixture_qualifier (
     output wire [2:0] rejection_code,
     output wire busy,
 
+    // Pre-clamp admission and operator cancel.
+    input wire stage_valid,
+    output wire stage_ready,
+    input wire [31:0] stage_job,
+    input wire [15:0] stage_recipe_revision,
+    input wire [15:0] stage_cal_revision,
+    input wire [2:0] stage_clamp,
+    input wire [15:0] stage_deadline,
+    output wire stage_rejected,
+    output wire [2:0] stage_reject_code,
+    input wire cancel_valid,
+    output wire cancel_ready,
+
     input wire guard_closed,
     input wire abort_request,
     input wire feedback_valid,
     input wire [2:0] feedback_mode,
+    // Separate readback channel for the pre-clamp, which overlaps a live run.
+    input wire pre_feedback_valid,
+    input wire [2:0] pre_feedback_mode,
     output wire drive_enable,
     output wire [2:0] drive_mode,
+    // Separate measurement-station drive (excludes the handoff clamp drive).
+    output wire measure_drive_enable,
     output wire sample_gate,
     output wire [1:0] current_step,
 
@@ -70,18 +88,39 @@ module fixture_qualifier (
     output wire trace_reply_valid,
     input wire trace_reply_ready,
     output wire [1:0] trace_reply_status,
-    output wire [79:0] trace_reply_data
+    output wire [79:0] trace_reply_data,
+
+    // PLC view of the pre-clamp slot and the identifiable handover grant.
+    output wire [2:0] slot_state,
+    output wire [31:0] slot_job,
+    output wire grant_valid,
+    output wire [31:0] grant_job,
+    output wire pre_drive_enable,
+    output wire [2:0] pre_drive_mode,
+    output wire handoff_drive_enable,
+    output wire [2:0] handoff_drive_mode,
+    // Identity-bearing terminal result of a piece that never took over.
+    input wire term_read,
+    output wire term_pending,
+    output wire [31:0] term_job,
+    output wire [3:0] term_reason
 );
     wire locked;
     wire [`STEP_BITS-1:0] step_data;
+    wire [`STEP_BITS-1:0] live_recipe_0;
+    wire [`STEP_BITS-1:0] live_recipe_1;
+    wire [`STEP_BITS-1:0] live_recipe_2;
+    wire [`STEP_BITS-1:0] live_recipe_3;
     wire active_recipe_valid;
     wire [15:0] active_recipe_revision;
     wire [2:0] active_recipe_count;
     wire active_cal_valid;
     wire [15:0] active_cal_revision;
+    wire [`CAL_BITS-1:0] active_cal_coefficients;
 
     wire room_for_run;
     wire new_run;
+    wire run_idle;
     wire [31:0] job;
     wire [15:0] job_recipe;
     wire [15:0] job_calibration;
@@ -131,6 +170,31 @@ module fixture_qualifier (
     wire [31:0] sum_b;
     wire [`REPORT_BITS-1:0] evidence_data;
 
+    // Pre-clamp slot wiring.
+    wire launch_pulse;
+    wire [31:0] launch_job;
+    wire [15:0] launch_recipe_rev;
+    wire [15:0] launch_cal_rev;
+    wire [2:0] launch_step_count;
+    wire snap_active;
+    wire [`STEP_BITS-1:0] snap_recipe_0;
+    wire [`STEP_BITS-1:0] snap_recipe_1;
+    wire [`STEP_BITS-1:0] snap_recipe_2;
+    wire [`STEP_BITS-1:0] snap_recipe_3;
+    wire [2:0] snap_recipe_count;
+    wire [`CAL_BITS-1:0] snap_cal_coefficients;
+    wire can_reserve_1;
+    wire reserve_1;
+    wire [2:0] requested_1;
+    wire release_1;
+    wire write_bypass_valid;
+    wire write_bypass_ready;
+    wire [`REPORT_BITS-1:0] write_bypass_data;
+    wire [`STEP_BITS-1:0] station_step_data;
+    wire [2:0] station_step_count;
+    wire [2:0] measure_drive_mode;
+    wire slot_busy;
+
     recipe_store recipes (
         .clk(clk),
         .reset_n(reset_n),
@@ -147,7 +211,11 @@ module fixture_qualifier (
         .step_data(step_data),
         .live_valid(active_recipe_valid),
         .live_revision(active_recipe_revision),
-        .live_count(active_recipe_count)
+        .live_count(active_recipe_count),
+        .live_row_0(live_recipe_0),
+        .live_row_1(live_recipe_1),
+        .live_row_2(live_recipe_2),
+        .live_row_3(live_recipe_3)
     );
 
     probe_calibration calibration (
@@ -162,6 +230,8 @@ module fixture_qualifier (
         .reply_code(cal_status),
         .live_valid(active_cal_valid),
         .live_revision(active_cal_revision),
+        .override_coefficients(snap_active),
+        .override_data(snap_cal_coefficients),
         .clear(step_clear || !sample_gate),
         .pair_valid(pair_valid),
         .pair_ready(pair_ready),
@@ -174,7 +244,8 @@ module fixture_qualifier (
         .scaled_sequence(scaled_sequence),
         .scaled_a(scaled_a),
         .scaled_b(scaled_b),
-        .scaled_fault(scaled_fault)
+        .scaled_fault(scaled_fault),
+        .live_coefficients_out(active_cal_coefficients)
     );
 
     run_control control (
@@ -187,7 +258,7 @@ module fixture_qualifier (
         .requested_calibration(start_cal_revision),
         .recipe_valid(active_recipe_valid),
         .recipe_revision(active_recipe_revision),
-        .recipe_count(active_recipe_count),
+        .recipe_count(station_step_count),
         .calibration_valid(active_cal_valid),
         .calibration_revision(active_cal_revision),
         .room_for_run(room_for_run),
@@ -195,7 +266,13 @@ module fixture_qualifier (
         .abort_request(abort_request),
         .fixture_settled(fixture_settled),
         .feedback_lost(feedback_lost),
-        .step_deadline(step_data[`STEP_DEADLINE]),
+        .launch_pulse(launch_pulse),
+        .slot_busy(slot_busy),
+        .launch_job(launch_job),
+        .launch_recipe(launch_recipe_rev),
+        .launch_calibration(launch_cal_rev),
+        .launch_step_count(launch_step_count),
+        .step_deadline(station_step_data[`STEP_DEADLINE]),
         .bad_sequence(wrong_sequence),
         .skew_expired(skew_expired),
         .calibrated_valid(scaled_valid),
@@ -204,6 +281,7 @@ module fixture_qualifier (
         .evidence_ready(evidence_ready),
         .config_locked(locked),
         .busy(busy),
+        .run_idle(run_idle),
         .new_run(new_run),
         .reject_valid(rejected),
         .reject_code(rejection_code),
@@ -222,6 +300,17 @@ module fixture_qualifier (
         .elapsed(elapsed)
     );
 
+    // A promoted piece measures against the recipe snapshot pinned at its
+    // pre-clamp admission, even after a newer recipe was applied.
+    assign station_step_data = snap_active ?
+        (current_step == 2'd0 ? snap_recipe_0 :
+         current_step == 2'd1 ? snap_recipe_1 :
+         current_step == 2'd2 ? snap_recipe_2 : snap_recipe_3) : step_data;
+    assign station_step_count = snap_active ? snap_recipe_count : active_recipe_count;
+    // The slot holds a piece in every non-idle state (the terminal state frees
+    // it on the next edge); a legacy single-station order cannot start meanwhile.
+    assign slot_busy = slot_state != `STAGE_IDLE;
+
     fixture_drive actuator (
         .clk(clk),
         .reset_n(reset_n),
@@ -229,15 +318,84 @@ module fixture_qualifier (
         .schedule_drive(drive_scheduled),
         .guard_closed(guard_closed),
         .abort_request(abort_request),
-        .requested_mode(step_data[`STEP_MODE]),
-        .settle_cycles(step_data[`STEP_SETTLE]),
+        .requested_mode(station_step_data[`STEP_MODE]),
+        .settle_cycles(station_step_data[`STEP_SETTLE]),
         .feedback_valid(feedback_valid),
         .feedback_mode(feedback_mode),
-        .drive_enable(drive_enable),
-        .drive_mode(drive_mode),
+        .drive_enable(measure_drive_enable),
+        .drive_mode(measure_drive_mode),
         .settled(fixture_settled),
         .feedback_lost(feedback_lost)
     );
+
+    stage_control slot (
+        .clk(clk),
+        .reset_n(reset_n),
+        .stage_valid(stage_valid),
+        .stage_ready(stage_ready),
+        .stage_job(stage_job),
+        .stage_recipe_rev(stage_recipe_revision),
+        .stage_cal_rev(stage_cal_revision),
+        .stage_clamp(stage_clamp),
+        .stage_deadline(stage_deadline),
+        .live_recipe_valid(active_recipe_valid),
+        .live_recipe_revision(active_recipe_revision),
+        .live_recipe_count(active_recipe_count),
+        .live_recipe_0(live_recipe_0),
+        .live_recipe_1(live_recipe_1),
+        .live_recipe_2(live_recipe_2),
+        .live_recipe_3(live_recipe_3),
+        .live_cal_valid(active_cal_valid),
+        .live_cal_revision(active_cal_revision),
+        .live_cal_coefficients(active_cal_coefficients),
+        .stage_reject_valid(stage_rejected),
+        .stage_reject_code(stage_reject_code),
+        .cancel_valid(cancel_valid),
+        .cancel_ready(cancel_ready),
+        .can_reserve_1(can_reserve_1),
+        .reserve_1(reserve_1),
+        .requested_1(requested_1),
+        .release_1(release_1),
+        .write_bypass_ready(write_bypass_ready),
+        .write_bypass_valid(write_bypass_valid),
+        .write_bypass_data(write_bypass_data),
+        .guard_closed(guard_closed),
+        .abort_request(abort_request),
+        .pre_feedback_valid(pre_feedback_valid),
+        .pre_feedback_mode(pre_feedback_mode),
+        .feedback_valid(feedback_valid),
+        .feedback_mode(feedback_mode),
+        .pre_drive_enable(pre_drive_enable),
+        .pre_drive_mode(pre_drive_mode),
+        .handoff_drive_enable(handoff_drive_enable),
+        .handoff_drive_mode(handoff_drive_mode),
+        .run_idle(run_idle),
+        .launch_pulse(launch_pulse),
+        .launch_job(launch_job),
+        .launch_recipe_rev(launch_recipe_rev),
+        .launch_cal_rev(launch_cal_rev),
+        .launch_step_count(launch_step_count),
+        .snap_active(snap_active),
+        .snap_recipe_0(snap_recipe_0),
+        .snap_recipe_1(snap_recipe_1),
+        .snap_recipe_2(snap_recipe_2),
+        .snap_recipe_3(snap_recipe_3),
+        .snap_recipe_count(snap_recipe_count),
+        .snap_cal_coefficients(snap_cal_coefficients),
+        .slot_state(slot_state),
+        .slot_job(slot_job),
+        .grant_valid(grant_valid),
+        .grant_job(grant_job),
+        .term_read(term_read),
+        .term_pending(term_pending),
+        .term_job(term_job),
+        .term_reason(term_reason)
+    );
+
+    // During the handoff launch edge the station clamp already holds the piece
+    // before run_control takes over, so at least one clamp always holds it.
+    assign drive_enable = measure_drive_enable || handoff_drive_enable;
+    assign drive_mode = measure_drive_enable ? measure_drive_mode : handoff_drive_mode;
 
     sample_join capture (
         .clk(clk),
@@ -246,7 +404,7 @@ module fixture_qualifier (
         .enabled(sample_gate),
         .job(job),
         .step_index(current_step),
-        .max_skew(step_data[`STEP_SKEW]),
+        .max_skew(station_step_data[`STEP_SKEW]),
         .a_valid(a_valid),
         .a_ready(a_ready),
         .a_job(a_job),
@@ -282,12 +440,12 @@ module fixture_qualifier (
         .sequence_index(scaled_sequence),
         .a_value(scaled_a),
         .b_value(scaled_b),
-        .min_a(step_data[`STEP_MIN_A]),
-        .max_a(step_data[`STEP_MAX_A]),
-        .min_b(step_data[`STEP_MIN_B]),
-        .max_b(step_data[`STEP_MAX_B]),
-        .max_delta(step_data[`STEP_DELTA]),
-        .required_streak(step_data[`STEP_STREAK]),
+        .min_a(station_step_data[`STEP_MIN_A]),
+        .max_a(station_step_data[`STEP_MAX_A]),
+        .min_b(station_step_data[`STEP_MIN_B]),
+        .max_b(station_step_data[`STEP_MAX_B]),
+        .max_delta(station_step_data[`STEP_DELTA]),
+        .required_streak(station_step_data[`STEP_STREAK]),
         .passes_now(passes_now),
         .seen(seen),
         .outside(outside),
@@ -308,7 +466,7 @@ module fixture_qualifier (
     report_assembler reporting (
         .clk(clk),
         .reset_n(reset_n),
-        .new_run(new_run),
+        .new_run(new_run || launch_pulse),
         .commit_step(commit_step),
         .summary(evidence_summary),
         .job(job),
@@ -337,7 +495,7 @@ module fixture_qualifier (
     trace_journal service_trace (
         .clk(clk),
         .reset_n(reset_n),
-        .new_run(new_run),
+        .new_run(new_run || launch_pulse),
         .job(job),
         .step_index(current_step),
         .step_clear(step_clear),
@@ -369,16 +527,24 @@ module fixture_qualifier (
         .reply_data(trace_reply_data)
     );
 
-    evidence_queue evidence (
+    report_store evidence (
         .clk(clk),
         .reset_n(reset_n),
-        .requested_entries(active_recipe_count + 3'd1),
-        .can_reserve(room_for_run),
-        .reserve(new_run),
-        .write_valid(evidence_valid),
-        .write_ready(evidence_ready),
-        .write_data(evidence_data),
-        .close_reservation(evidence_summary),
+        .requested_0(station_step_count + 3'd1),
+        .can_reserve_0(room_for_run),
+        .reserve_0(new_run),
+        .write_0_valid(evidence_valid),
+        .write_0_ready(evidence_ready),
+        .write_0_data(evidence_data),
+        .close_0(evidence_summary),
+        .requested_1(requested_1),
+        .can_reserve_1(can_reserve_1),
+        .reserve_1(reserve_1),
+        .release_1(release_1),
+        .transfer_1_to_0(launch_pulse),
+        .write_bypass_valid(write_bypass_valid),
+        .write_bypass_ready(write_bypass_ready),
+        .write_bypass_data(write_bypass_data),
         .read_valid(report_valid),
         .read_ready(report_ready),
         .read_data(report_data),

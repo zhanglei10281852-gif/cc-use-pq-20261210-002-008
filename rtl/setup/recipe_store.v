@@ -18,7 +18,11 @@ module recipe_store (
     output wire [`STEP_BITS-1:0] step_data,
     output reg live_valid,
     output reg [15:0] live_revision,
-    output reg [2:0] live_count
+    output reg [2:0] live_count,
+    output wire [`STEP_BITS-1:0] live_row_0,
+    output wire [`STEP_BITS-1:0] live_row_1,
+    output wire [`STEP_BITS-1:0] live_row_2,
+    output wire [`STEP_BITS-1:0] live_row_3
 );
     reg [`STEP_BITS-1:0] draft_steps [0:3];
     reg [`STEP_BITS-1:0] live_steps [0:3];
@@ -76,6 +80,10 @@ module recipe_store (
 
     assign required_rows = row_mask(draft_count);
     assign step_data = live_steps[step_index];
+    assign live_row_0 = live_steps[0];
+    assign live_row_1 = live_steps[1];
+    assign live_row_2 = live_steps[2];
+    assign live_row_3 = live_steps[3];
 
     always @* begin
         decision = `CFG_OK;
